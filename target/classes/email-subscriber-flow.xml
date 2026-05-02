@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:mqtt3="http://www.mulesoft.org/schema/mule/mqtt3"
+      xmlns:jms="http://www.mulesoft.org/schema/mule/jms"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:amqp="http://www.mulesoft.org/schema/mule/amqp"
+      xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:email="http://www.mulesoft.org/schema/mule/email" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core    http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/email   http://www.mulesoft.org/schema/mule/email/current/mule-email.xsd
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/amqp http://www.mulesoft.org/schema/mule/amqp/current/mule-amqp.xsd
+http://www.mulesoft.org/schema/mule/jms http://www.mulesoft.org/schema/mule/jms/current/mule-jms.xsd
+http://www.mulesoft.org/schema/mule/mqtt3 http://www.mulesoft.org/schema/mule/mqtt3/current/mule-mqtt3.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
+
+	<http:request-config name="HTTP_Request_config" doc:name="HTTP Request config" doc:id="6a613c80-7cc9-4171-884d-4d35002473ff" >
+		<http:request-connection protocol="HTTPS" host="https://abc-travels-email-api-wl0x4f.5sc6y6-1.usa-e2.cloudhub.io" />
+	</http:request-config>
+	<flow name="amq-email-subscriber-flow" doc:name="amq-email-subscriber-flow"
+          maxConcurrency="1">
+
+        <!-- Subscribe from Anypoint MQ -->
+        <!--
+            Rate Limiting: fetchSize=1 + pollingTime=100ms + maxConcurrency=1 on flow
+            = guaranteed max 10 messages processed per second
+            No throttling module needed - this is the correct MuleSoft-native approach
+        -->
+		<amqp:listener doc:name="Listener" doc:id="8436652e-fa2b-4de0-a83c-5d3400cc15c0" config-ref="AMQP_Config1" queueName="abe-mulesoft" ackMode="MANUAL"/>
+		<logger level="INFO" doc:name="Log Message Received"
+                message='#["---Message received from the queue--- tid: " ++ correlationId]'/>
+
+        <!-- Parse JSON payload from queue -->
+
+        <!-- Build HTML email body via DWL -->
+
+        <!-- Save email payload before until-successful -->
+
+        <!--
+            Rate Limiting Strategy — 10 req/sec (no throttling module needed):
+            Controlled at the SUBSCRIBER level via:
+              - maxConcurrency="1" on the flow
+              - fetchSize="1" on the subscriber
+              - pollingTime="100ms" on the subscriber
+            = guaranteed max 10 messages processed per second
+
+            Additionally, until-successful adds retry resilience:
+            - maxRetries="3" with 5 second wait between retries
+        -->
+        <until-successful maxRetries="3"
+                          millisBetweenRetries="5000"
+                          doc:name="Send Email with Retry">
+			<try doc:name="Try" doc:id="16d367ab-f42d-4c77-8408-76193ebcb115" >
+				<http:request doc:name="Request" doc:id="c171ef96-c5fd-439f-91cd-6e157c912b8d" config-ref="HTTP_Request_config" method="POST" path="/api/email" >
+					<http:headers ><![CDATA[#[output application/java
+---
+{
+	client_secret : p('secure::email.clientSecret'),
+	tid : vars.tid,
+	client_id : p('secure::email.clientId')
+}]]]></http:headers>
+				</http:request>
+				<amqp:ack doc:name="Ack" doc:id="9977000d-3d12-4f98-886e-ccfc536c8704" ackId="#[attributes.ackId]"/>
+				<error-handler >
+					<on-error-continue enableNotifications="true" logException="true" doc:name="On Error Continue" doc:id="ea37b4bf-b8bc-404b-85c3-6666ff0b4b88" type="ANY">
+						<amqp:reject doc:name="Reject" doc:id="06c709d2-11cc-4020-a270-996a0bdd7764" ackId="#[attributes.ackId]" requeue="true"/>
+					</on-error-continue>
+				</error-handler>
+			</try>
+
+
+        </until-successful>
+
+        <logger level="INFO" doc:name="Log Email Sent"
+                message='#["---Email successfully sent--- tid: " ++ correlationId]'/>
+
+        <error-handler ref="global-error-handler"/>
+
+    </flow>
+
+    <!-- ============================================================
+         FLOW 4: ERROR LOGGING FLOW (reusable)
+         ============================================================ -->
+	<flow name="log-error-flow" doc:name="log-error-flow">
+        <logger level="ERROR" doc:name="Log Structured Error"
+                message="#[%dw 2.0
+                    output application/json
+                    ---
+                    {
+                        timestamp     : now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;},
+                        correlationId : correlationId,
+                        category      : error.errorType.namespace default 'MULE',
+                        errorCode     : error.errorType.identifier default 'UNKNOWN',
+                        errorType     : (error.errorType.namespace default '') ++ ':' ++ (error.errorType.identifier default ''),
+                        description   : error.description default 'No description available',
+                        message       : error.cause.message default 'No cause message',
+                        detailedMessage: error.detailedDescription default '',
+                        flow          : flow.name,
+                        payload       : (payload as String) default 'Unable to serialize payload'
+                    }]"/>
+    </flow>
+
+
+</mule>

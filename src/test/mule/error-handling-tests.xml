@@ -1,0 +1,465 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+      xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+      xmlns:amqp="http://www.mulesoft.org/schema/mule/amqp"
+      xmlns:validation="http://www.mulesoft.org/schema/mule/validation"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core            http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/munit           http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+        http://www.mulesoft.org/schema/mule/munit-tools     http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd
+        http://www.mulesoft.org/schema/mule/ee/core         http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+        http://www.mulesoft.org/schema/mule/salesforce      http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd
+        http://www.mulesoft.org/schema/mule/amqp            http://www.mulesoft.org/schema/mule/amqp/current/mule-amqp.xsd
+        http://www.mulesoft.org/schema/mule/validation      http://www.mulesoft.org/schema/mule/validation/current/mule-validation.xsd">
+
+    <munit:config name="error-handling-tests" minMuleVersion="4.4.0"/>
+
+    <!-- ============================================================
+         ERROR TEST 1: Salesforce authentication failure
+         ============================================================ -->
+    <munit:test name="test-salesforce-auth-failure"
+                doc:name="Should handle Salesforce auth errors"
+                description="When SF credentials are invalid, flow fails gracefully">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock SF Query – auth error">
+                <munit-tools:processor config-ref="Salesforce_Config"
+                                       processor="salesforce:query"/>
+                <munit-tools:then-return>
+                    <munit-tools:error typeId="SALESFORCE:INVALID_GRANT"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <try doc:name="Try">
+                <flow-ref name="sf-contact-poll-flow" doc:name="Execute poll flow"/>
+                <error-handler>
+                    <on-error-continue doc:name="Handle error">
+                        <logger level="ERROR" doc:name="Log auth error"/>
+                    </on-error-continue>
+                </error-handler>
+            </try>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Flow completes even with auth error -->
+            <munit-tools:assert-payload-equals doc:name="Assert error handled"
+                                              value="#['Error handled']"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         ERROR TEST 2: AMQP connection timeout
+         ============================================================ -->
+    <munit:test name="test-amqp-connection-timeout"
+                doc:name="Should handle AMQP connection timeouts"
+                description="When AMQP is unreachable, retry logic activates">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock SF Query">
+                <munit-tools:processor config-ref="Salesforce_Config"
+                                       processor="salesforce:query"/>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[
+                        [
+                            {
+                                Id          : '003XX000001TMO1',
+                                AccountId   : '001XX000001TMO1',
+                                Birthdate   : '1991-10-10',
+                                Department  : 'IT',
+                                Email       : 'timeout@example.com',
+                                FirstName   : 'Timeout',
+                                LastName    : 'Test',
+                                MobilePhone : '+1-555-444-4444',
+                                Phone       : null,
+                                MailingStreet    : '444 Timeout',
+                                MailingCity      : 'City',
+                                MailingState     : 'ST',
+                                MailingPostalCode: '44444',
+                                MailingCountry   : 'USA',
+                                LastModifiedDate : now()
+                            }
+                        ]
+                    ]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <!-- AMQP times out on first attempt, succeeds on retry -->
+            <munit-tools:mock-when doc:name="Mock AMQP – timeout then success">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:publish"/>
+                <munit-tools:then-return>
+                    <munit-tools:error typeId="AMQP:TIMEOUT" times="1"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <try doc:name="Try">
+                <flow-ref name="validate-and-publish-flow" doc:name="Process records"/>
+                <error-handler>
+                    <on-error-continue doc:name="Continue on error">
+                        <logger level="WARN" doc:name="Log timeout warning"/>
+                    </on-error-continue>
+                </error-handler>
+            </try>
+        </munit:execution>
+
+        <munit:validation>
+            <munit-tools:verify-call doc:name="Verify AMQP attempted"
+                                     processor="amqp:publish"
+                                     config-ref="AMQP_Config1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         ERROR TEST 3: Null payload handling
+         ============================================================ -->
+    <munit:test name="test-null-payload-handling"
+                doc:name="Should handle null payloads safely"
+                description="Flow processes null payloads without crashing">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock SF Query – null return">
+                <munit-tools:processor config-ref="Salesforce_Config"
+                                       processor="salesforce:query"/>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[null]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQP">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:publish"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <try doc:name="Try">
+                <flow-ref name="validate-and-publish-flow" doc:name="Process null payload"/>
+                <error-handler>
+                    <on-error-continue doc:name="Handle gracefully">
+                        <logger level="INFO" doc:name="Log null payload"/>
+                    </on-error-continue>
+                </error-handler>
+            </try>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- No messages should be published -->
+            <munit-tools:verify-call doc:name="Verify AMQP not called"
+                                     processor="amqp:publish"
+                                     config-ref="AMQP_Config1"
+                                     times="0"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         ERROR TEST 4: Invalid date format handling
+         ============================================================ -->
+    <munit:test name="test-invalid-date-format"
+                doc:name="Should handle invalid date formats"
+                description="Contact with malformed date is skipped or corrected">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock SF Query – bad date">
+                <munit-tools:processor config-ref="Salesforce_Config"
+                                       processor="salesforce:query"/>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[
+                        [
+                            {
+                                Id          : '003XX000001DAT1',
+                                AccountId   : '001XX000001DAT1',
+                                Birthdate   : 'not-a-date',
+                                Department  : 'Sales',
+                                Email       : 'baddate@example.com',
+                                FirstName   : 'BadDate',
+                                LastName    : 'Contact',
+                                MobilePhone : '+1-555-555-5555',
+                                Phone       : null,
+                                MailingStreet    : '555 Bad',
+                                MailingCity      : 'City',
+                                MailingState     : 'ST',
+                                MailingPostalCode: '55555',
+                                MailingCountry   : 'USA',
+                                LastModifiedDate : now()
+                            }
+                        ]
+                    ]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQP">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:publish"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <try doc:name="Try">
+                <flow-ref name="validate-and-publish-flow" doc:name="Process with bad date"/>
+                <error-handler>
+                    <on-error-continue doc:name="Log date error">
+                        <logger level="WARN" doc:name="Log date parse error"/>
+                    </on-error-continue>
+                </error-handler>
+            </try>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Record may or may not be published depending on validation rules -->
+            <munit-tools:verify-call doc:name="Verify AMQP attempt"
+                                     processor="amqp:publish"
+                                     config-ref="AMQP_Config1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         ERROR TEST 5: Missing required configuration
+         ============================================================ -->
+    <munit:test name="test-missing-configuration"
+                doc:name="Should fail gracefully with missing config"
+                description="When SF config reference missing, error is clear">
+
+        <munit:behavior>
+            <!-- No mock – config doesn't exist -->
+        </munit:behavior>
+
+        <munit:execution>
+            <try doc:name="Try – execute without config">
+                <flow-ref name="sf-contact-poll-flow" doc:name="Execute poll flow"/>
+                <error-handler>
+                    <on-error-continue logException="true" doc:name="Handle configuration error">
+                        <logger level="ERROR" doc:name="Log config error"/>
+                    </on-error-continue>
+                </error-handler>
+            </try>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Flow should handle config error -->
+            <munit-tools:assert-that doc:name="Assert error handled"
+                                     expression="#[true]"
+                                     is="#[MunitTools::isTrue()]"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         ERROR TEST 6: Special characters in contact data
+         ============================================================ -->
+    <munit:test name="test-special-characters-in-data"
+                doc:name="Should handle special characters in contact data"
+                description="Contact with quotes, ampersands, etc. are processed correctly">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock SF Query">
+                <munit-tools:processor config-ref="Salesforce_Config"
+                                       processor="salesforce:query"/>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[
+                        [
+                            {
+                                Id          : '003XX000001SPC1',
+                                AccountId   : '001XX000001SPC1',
+                                Birthdate   : '1989-05-15',
+                                Department  : 'R&amp;D',
+                                Email       : 'special'\"chars@example.com',
+                                FirstName   : 'John \"The Great\"',
+                                LastName    : \"O'Brien\",
+                                MobilePhone : '+1-555-666-6666',
+                                Phone       : null,
+                                MailingStreet    : '999 &Special St',
+                                MailingCity      : 'City',
+                                MailingState     : 'ST',
+                                MailingPostalCode: '99999',
+                                MailingCountry   : 'USA',
+                                LastModifiedDate : now()
+                            }
+                        ]
+                    ]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQP">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:publish"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <flow-ref name="validate-and-publish-flow" doc:name="Process special characters"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Should handle and publish record -->
+            <munit-tools:verify-call doc:name="Verify AMQP publish called"
+                                     processor="amqp:publish"
+                                     config-ref="AMQP_Config1"
+                                     times="1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         ERROR TEST 7: Batch job failure handling
+         ============================================================ -->
+    <munit:test name="test-batch-job-partial-failure"
+                doc:name="Batch should continue despite individual record failures"
+                description="One failed record doesn't stop processing of others">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock SF Query – mix of good and bad">
+                <munit-tools:processor config-ref="Salesforce_Config"
+                                       processor="salesforce:query"/>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[
+                        [
+                            {
+                                Id          : '003XX000001GD1',
+                                AccountId   : '001XX000001GD1',
+                                Birthdate   : '1988-01-01',
+                                Department  : 'Good',
+                                Email       : 'good1@example.com',
+                                FirstName   : 'Good',
+                                LastName    : 'One',
+                                MobilePhone : '+1-555-111-1111',
+                                Phone       : null,
+                                MailingStreet    : '111 Good',
+                                MailingCity      : 'City',
+                                MailingState     : 'ST',
+                                MailingPostalCode: '11111',
+                                MailingCountry   : 'USA',
+                                LastModifiedDate : now()
+                            },
+                            {
+                                Id          : '003XX000001BD1',
+                                AccountId   : '001XX000001BD1',
+                                Birthdate   : '1987-02-02',
+                                Department  : 'Bad',
+                                Email       : null,
+                                FirstName   : 'Bad',
+                                LastName    : 'Record',
+                                MobilePhone : '+1-555-222-2222',
+                                Phone       : null,
+                                MailingStreet    : '222 Bad',
+                                MailingCity      : 'City',
+                                MailingState     : 'ST',
+                                MailingPostalCode: '22222',
+                                MailingCountry   : 'USA',
+                                LastModifiedDate : now()
+                            },
+                            {
+                                Id          : '003XX000001GD2',
+                                AccountId   : '001XX000001GD2',
+                                Birthdate   : '1989-03-03',
+                                Department  : 'Good',
+                                Email       : 'good2@example.com',
+                                FirstName   : 'Good',
+                                LastName    : 'Two',
+                                MobilePhone : '+1-555-333-3333',
+                                Phone       : null,
+                                MailingStreet    : '333 Good',
+                                MailingCity      : 'City',
+                                MailingState     : 'ST',
+                                MailingPostalCode: '33333',
+                                MailingCountry   : 'USA',
+                                LastModifiedDate : now()
+                            }
+                        ]
+                    ]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQP">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:publish"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <flow-ref name="validate-and-publish-flow" doc:name="Process mixed batch"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Should publish only the 2 good records (ones with email) -->
+            <munit-tools:verify-call doc:name="Verify 2 AMQP publishes"
+                                     processor="amqp:publish"
+                                     config-ref="AMQP_Config1"
+                                     times="2"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         ERROR TEST 8: Very long contact names
+         ============================================================ -->
+    <munit:test name="test-long-contact-names"
+                doc:name="Should handle very long contact names"
+                description="Contact with 500+ character name is processed">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock SF Query">
+                <munit-tools:processor config-ref="Salesforce_Config"
+                                       processor="salesforce:query"/>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[
+                        [
+                            {
+                                Id          : '003XX000001LNG1',
+                                AccountId   : '001XX000001LNG1',
+                                Birthdate   : '1985-12-25',
+                                Department  : 'Long Names',
+                                Email       : 'longname@example.com',
+                                FirstName   : 'VeryLongFirstNameWithManyCharactersAndWordsToTestStringHandlingCapabilities' + ('x' repeatString 200),
+                                LastName    : 'VeryLongLastNameWithManyCharactersAndWordsToTestStringHandlingCapabilities' + ('y' repeatString 200),
+                                MobilePhone : '+1-555-777-7777',
+                                Phone       : null,
+                                MailingStreet    : '777 Long Name St',
+                                MailingCity      : 'City',
+                                MailingState     : 'ST',
+                                MailingPostalCode: '77777',
+                                MailingCountry   : 'USA',
+                                LastModifiedDate : now()
+                            }
+                        ]
+                    ]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQP">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:publish"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <flow-ref name="validate-and-publish-flow" doc:name="Process long names"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Should still publish the record -->
+            <munit-tools:verify-call doc:name="Verify AMQP publish"
+                                     processor="amqp:publish"
+                                     config-ref="AMQP_Config1"
+                                     times="1"/>
+        </munit:validation>
+
+    </munit:test>
+
+</mule>

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:amqp="http://www.mulesoft.org/schema/mule/amqp"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+      xmlns:vm="http://www.mulesoft.org/schema/mule/vm"
+      xmlns:email="http://www.mulesoft.org/schema/mule/email" xmlns:secure-properties="http://www.mulesoft.org/schema/mule/secure-properties" xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core              http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/salesforce         http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd
+        http://www.mulesoft.org/schema/mule/vm                http://www.mulesoft.org/schema/mule/vm/current/mule-vm.xsd
+        http://www.mulesoft.org/schema/mule/email             http://www.mulesoft.org/schema/mule/email/current/mule-email.xsd
+        http://www.mulesoft.org/schema/mule/secure-properties  http://www.mulesoft.org/schema/mule/secure-properties/current/mule-secure-properties.xsd
+http://www.mulesoft.org/schema/mule/amqp http://www.mulesoft.org/schema/mule/amqp/current/mule-amqp.xsd">
+
+    <secure-properties:config name="Secure_Properties_Config" doc:name="Secure Properties Config" doc:id="1c5fcfe8-5462-4c13-8054-ed10e5541b2c" file="external_prop.yaml" key="${mule.key}" >
+		<secure-properties:encrypt algorithm="Blowfish" />
+	</secure-properties:config>
+	<salesforce:sfdc-config name="Salesforce_Config" doc:name="Salesforce Config" doc:id="211e2825-751a-4ed7-93ef-d35643d20b6b" >
+		<salesforce:oauth-user-pass-connection consumerKey="${secure::sf.consumerKey}" consumerSecret="${secure::sf.consumerSecret}" username="${secure::sf.userName}" password="${secure::sf.password}" securityToken="${secure::sf.securityToken}" tokenEndpoint="${secure::sf.url}"/>
+	</salesforce:sfdc-config>
+	<amqp:config name="AMQP_Config1" doc:name="AMQP Config" doc:id="0cda5ab5-68f9-4b3b-a51f-277b925af2b9" >
+		<amqp:connection host="${secure::amqp.host}" port="${secure::amqp.port}" virtualHost="${secure::amqp.vhost}" username="${secure::amqp.user}" password="${secure::amqp.pass}" useTls="true" useSni="true"/>
+	</amqp:config>
+	<error-handler name="global-error-handler">
+        <on-error-propagate type="SALESFORCE:CONNECTIVITY" logException="true" enableNotifications="true">
+            <logger level="ERROR" doc:name="Log Connectivity Error"
+                    message="#[%dw 2.0
+                        output application/json
+                        ---
+                        {
+                            timestamp     : now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;},
+                            correlationId : correlationId,
+                            category      : 'CONNECTIVITY',
+                            errorCode     : error.errorType.identifier,
+                            errorType     : error.errorType.namespace ++ ':' ++ error.errorType.identifier,
+                            description   : error.description,
+                            message       : error.cause.message default 'N/A',
+                            flow          : flow.name
+                        }]"/>
+        </on-error-propagate>
+
+        <!-- RETRY / TIMEOUT errors -->
+        <on-error-propagate type="SALESFORCE:TIMEOUT" logException="true" enableNotifications="true">
+            <logger level="ERROR" doc:name="Log Timeout Error"
+                    message="#[%dw 2.0
+                        output application/json
+                        ---
+                        {
+                            timestamp     : now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;},
+                            correlationId : correlationId,
+                            category      : 'TIMEOUT',
+                            errorCode     : error.errorType.identifier,
+                            errorType     : error.errorType.namespace ++ ':' ++ error.errorType.identifier,
+                            description   : error.description,
+                            flow          : flow.name
+                        }]"/>
+        </on-error-propagate>
+
+        <!-- RETRY EXHAUSTED: after all retries failed -->
+        <on-error-propagate type="MULE:RETRY_EXHAUSTED" logException="true">
+            <logger level="ERROR" doc:name="Log Retry Exhausted"
+                    message="#[%dw 2.0
+                        output application/json
+                        ---
+                        {
+                            timestamp     : now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;},
+                            correlationId : correlationId,
+                            category      : 'RETRY_EXHAUSTED',
+                            errorCode     : error.errorType.identifier,
+                            description   : error.description,
+                            flow          : flow.name,
+                            action        : 'MESSAGE_SENT_TO_DLQ'
+                        }]"/>
+        </on-error-propagate>
+
+        <!-- VALIDATION errors: schema/field validation failed -->
+        <on-error-continue type="MULE:VALIDATION" logException="false">
+            <logger level="WARN" doc:name="Log Validation Error"
+                    message="#[%dw 2.0
+                        output application/json
+                        ---
+                        {
+                            timestamp     : now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;},
+                            correlationId : correlationId,
+                            category      : 'VALIDATION',
+                            errorCode     : error.errorType.identifier,
+                            errorType     : error.errorType.namespace ++ ':' ++ error.errorType.identifier,
+                            description   : error.description,
+                            flow          : flow.name,
+                            action        : 'RECORD_SKIPPED'
+                        }]"/>
+        </on-error-continue>
+
+        <!-- CATCH-ALL: unexpected errors -->
+        <on-error-propagate type="ANY" logException="true">
+            <logger level="ERROR" doc:name="Log Unknown Error"
+                    message="#[%dw 2.0
+                        output application/json
+                        ---
+                        {
+                            timestamp      : now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;},
+                            correlationId  : correlationId,
+                            category       : 'UNEXPECTED',
+                            errorCode      : error.errorType.identifier default 'UNKNOWN',
+                            errorType      : (error.errorType.namespace default 'MULE') ++ ':' ++ (error.errorType.identifier default 'UNKNOWN'),
+                            description    : error.description default 'No description',
+                            message        : error.cause.message default 'No cause',
+                            detailedMessage: error.detailedDescription default '',
+                            flow           : flow.name
+                        }]"/>
+        </on-error-propagate>
+
+    </error-handler>
+
+</mule>

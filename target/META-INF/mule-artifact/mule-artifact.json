@@ -1,0 +1,35 @@
+{
+  "configs": [
+    "global-config.xml",
+    "abc-travel-notification.xml",
+    "email-subscriber-flow.xml"
+  ],
+  "secureProperties": [],
+  "supportedJavaVersions": [],
+  "redeploymentEnabled": true,
+  "name": "com.abctravel:abc-travel-notification:1.0.0",
+  "minMuleVersion": "4.11.0",
+  "requiredProduct": "MULE_EE",
+  "classLoaderModelLoaderDescriptor": {
+    "id": "mule",
+    "attributes": {
+      "exportedPackages": [],
+      "exportedResources": [
+        "abc-travel-notification.xml",
+        "application-types.xml",
+        "email-subscriber-flow.xml",
+        "external_prop.yaml",
+        "global-config.xml",
+        "log4j2.xml",
+        "schemas/contact-notification-schema.json"
+      ]
+    }
+  },
+  "bundleDescriptorLoader": {
+    "id": "mule",
+    "attributes": {}
+  },
+  "javaSpecificationVersions": [
+    "17"
+  ]
+}

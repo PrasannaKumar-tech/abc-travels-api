@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ContactNotificationSchema",
+  "description": "Schema for ABC Travel Salesforce Contact notification payload",
+  "type": "object",
+  "required": ["accountId", "birthdate", "department", "email", "mobile"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Salesforce Contact Id"
+    },
+    "accountId": {
+      "type": "string",
+      "description": "Salesforce Account Id – required",
+      "minLength": 15,
+      "maxLength": 18
+    },
+    "birthdate": {
+      "type": "string",
+      "format": "date",
+      "description": "Contact birthdate in ISO 8601 date format (YYYY-MM-DD) – required"
+    },
+    "department": {
+      "type": "string",
+      "description": "Contact department – required",
+      "minLength": 1
+    },
+    "email": {
+      "type": "string",
+      "format": "email",
+      "description": "Contact email address – required"
+    },
+    "mobile": {
+      "type": "string",
+      "description": "Contact mobile phone number – required",
+      "minLength": 7
+    },
+    "firstName": {
+      "type": ["string", "null"],
+      "description": "Contact first name"
+    },
+    "lastName": {
+      "type": ["string", "null"],
+      "description": "Contact last name"
+    },
+    "phone": {
+      "type": ["string", "null"],
+      "description": "Contact phone number"
+    },
+    "address": {
+      "type": ["object", "null"],
+      "properties": {
+        "street":     { "type": ["string", "null"] },
+        "city":       { "type": ["string", "null"] },
+        "state":      { "type": ["string", "null"] },
+        "postalCode": { "type": ["string", "null"] },
+        "country":    { "type": ["string", "null"] }
+      }
+    },
+    "lastModified": {
+      "type": ["string", "null"],
+      "description": "Salesforce LastModifiedDate"
+    }
+  },
+  "additionalProperties": false
+}

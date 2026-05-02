@@ -1,0 +1,447 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+      xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core         http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/munit        http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+        http://www.mulesoft.org/schema/mule/munit-tools  http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd
+        http://www.mulesoft.org/schema/mule/ee/core      http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <munit:config name="dataweave-transformation-tests" minMuleVersion="4.4.0"/>
+
+    <!-- ============================================================
+         DWL TEST 1: Contact transformation preserves all fields
+         ============================================================ -->
+    <munit:test name="test-dwl-contact-full-transformation"
+                doc:name="DWL: Full contact field mapping"
+                description="Validate DataWeave correctly maps Salesforce contact to standard shape">
+
+        <munit:execution>
+            <set-payload value="#[
+                {
+                    Id          : '003XX000001ABC123',
+                    AccountId   : '001XX000002XYZ456',
+                    Birthdate   : '1985-06-15',
+                    Department  : 'Sales',
+                    Email       : 'john.doe@example.com',
+                    FirstName   : 'John',
+                    LastName    : 'Doe',
+                    MobilePhone : '+1-555-123-4567',
+                    Phone       : '+1-555-987-6543',
+                    MailingStreet    : '123 Main St',
+                    MailingCity      : 'New York',
+                    MailingState     : 'NY',
+                    MailingPostalCode: '10001',
+                    MailingCountry   : 'USA',
+                    LastModifiedDate : now()
+                }
+            ]" doc:name="Set Salesforce contact payload"/>
+
+            <!-- Execute the transformation -->
+            <ee:transform doc:name="Transform Contact">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/json
+                        ---
+                        {
+                            id           : payload.Id,
+                            accountId    : payload.AccountId,
+                            birthdate    : payload.Birthdate,
+                            department   : payload.Department,
+                            email        : payload.Email,
+                            firstName    : payload.FirstName,
+                            lastName     : payload.LastName,
+                            mobile       : payload.MobilePhone,
+                            lastModified : payload.LastModifiedDate
+                        }
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Verify all fields are mapped correctly -->
+            <munit-tools:assert-payload-equals doc:name="Verify transformed contact"
+                                              value="#[
+                                                {
+                                                    id           : '003XX000001ABC123',
+                                                    accountId    : '001XX000002XYZ456',
+                                                    birthdate    : '1985-06-15',
+                                                    department   : 'Sales',
+                                                    email        : 'john.doe@example.com',
+                                                    firstName    : 'John',
+                                                    lastName     : 'Doe',
+                                                    mobile       : '+1-555-123-4567',
+                                                    lastModified : payload.lastModified
+                                                }
+                                              ]"
+                                              mediaType="application/json"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         DWL TEST 2: Null field handling in transformation
+         ============================================================ -->
+    <munit:test name="test-dwl-null-field-handling"
+                doc:name="DWL: Handle null fields gracefully"
+                description="Transformation handles null values without errors">
+
+        <munit:execution>
+            <set-payload value="#[
+                {
+                    Id          : '003XX000001NULL1',
+                    AccountId   : '001XX000002NULL1',
+                    Birthdate   : null,
+                    Department  : 'IT',
+                    Email       : 'nulltest@example.com',
+                    FirstName   : 'Null',
+                    LastName    : 'Test',
+                    MobilePhone : null,
+                    Phone       : '+1-555-999-9999',
+                    MailingStreet    : null,
+                    MailingCity      : 'San Francisco',
+                    MailingState     : 'CA',
+                    MailingPostalCode: '94105',
+                    MailingCountry   : 'USA',
+                    LastModifiedDate : now()
+                }
+            ]" doc:name="Set contact with null fields"/>
+
+            <ee:transform doc:name="Transform with null handling">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/json
+                        ---
+                        {
+                            id           : payload.Id,
+                            accountId    : payload.AccountId,
+                            birthdate    : payload.Birthdate,
+                            department   : payload.Department,
+                            email        : payload.Email,
+                            firstName    : payload.FirstName,
+                            lastName     : payload.LastName,
+                            mobile       : payload.MobilePhone,
+                            phone        : payload.Phone,
+                            lastModified : payload.LastModifiedDate
+                        }
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Verify null fields are preserved -->
+            <munit-tools:assert-payload-contains doc:name="Verify email preserved"
+                                                expression="#[payload.email]"
+                                                value="nulltest@example.com"/>
+            <munit-tools:assert-payload-contains doc:name="Verify birthdate is null"
+                                                expression="#[payload.birthdate == null]"
+                                                value="true"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         DWL TEST 3: Email body HTML generation
+         ============================================================ -->
+    <munit:test name="test-dwl-email-body-generation"
+                doc:name="DWL: Email body HTML construction"
+                description="Email body DataWeave generates valid HTML with contact data">
+
+        <munit:execution>
+            <set-payload value="#[
+                {
+                    firstName    : 'Alice',
+                    lastName     : 'Wonder',
+                    email        : 'alice.wonder@example.com',
+                    mobile       : '+44-7911-123456',
+                    department   : 'HR',
+                    birthdate    : '1990-01-01',
+                    lastModified : now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                }
+            ]" doc:name="Set contact for email"/>
+
+            <ee:transform doc:name="Generate Email Body HTML">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/html
+
+                        var name = (payload.firstName default '') ++ ' ' ++ (payload.lastName default '')
+                        
+                        ---
+                        '<html>
+                          <head><title>Profile Update</title></head>
+                          <body>
+                            <h1>Hello ' ++ name ++ '</h1>
+                            <p>Your contact information has been updated:</p>
+                            <ul>
+                              <li>Email: ' ++ (payload.email default 'N/A') ++ '</li>
+                              <li>Department: ' ++ (payload.department default 'N/A') ++ '</li>
+                            </ul>
+                          </body>
+                        </html>'
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Verify HTML contains expected elements -->
+            <munit-tools:assert-payload-contains doc:name="Verify HTML header"
+                                                expression="#[payload]"
+                                                value="Alice Wonder"/>
+            <munit-tools:assert-payload-contains doc:name="Verify email in body"
+                                                expression="#[payload]"
+                                                value="alice.wonder@example.com"/>
+            <munit-tools:assert-payload-contains doc:name="Verify department in body"
+                                                expression="#[payload]"
+                                                value="HR"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         DWL TEST 4: Complex nested object transformation
+         ============================================================ -->
+    <munit:test name="test-dwl-nested-object-transformation"
+                doc:name="DWL: Nested address object transformation"
+                description="Transformation correctly handles nested objects and arrays">
+
+        <munit:execution>
+            <set-payload value="#[
+                {
+                    id       : '003-nested-001',
+                    firstName: 'Complex',
+                    lastName : 'Nested',
+                    email    : 'nested@test.com',
+                    addresses: [
+                        {
+                            type  : 'Mailing',
+                            street: '123 Main St',
+                            city  : 'New York',
+                            state : 'NY',
+                            zip   : '10001'
+                        },
+                        {
+                            type  : 'Billing',
+                            street: '456 Oak Ave',
+                            city  : 'Boston',
+                            state : 'MA',
+                            zip   : '02101'
+                        }
+                    ]
+                }
+            ]" doc:name="Set nested contact structure"/>
+
+            <ee:transform doc:name="Transform nested structure">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/json
+                        ---
+                        {
+                            id       : payload.id,
+                            name     : payload.firstName ++ ' ' ++ payload.lastName,
+                            email    : payload.email,
+                            addresses: payload.addresses map {
+                                type    : $.type,
+                                fullAddress: $.street ++ ', ' ++ $.city ++ ', ' ++ $.state ++ ' ' ++ $.zip
+                            }
+                        }
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Verify nested transformation -->
+            <munit-tools:assert-payload-contains doc:name="Verify mapped name"
+                                                expression="#[payload.name]"
+                                                value="Complex Nested"/>
+            <munit-tools:assert-payload-contains doc:name="Verify addresses mapped"
+                                                expression="#[sizeOf(payload.addresses)]"
+                                                value="2"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         DWL TEST 5: Date/time formatting
+         ============================================================ -->
+    <munit:test name="test-dwl-datetime-formatting"
+                doc:name="DWL: Date and time formatting"
+                description="DataWeave correctly formats dates in various formats">
+
+        <munit:execution>
+            <set-payload value="#[
+                {
+                    id        : '003-date-001',
+                    firstName : 'Date',
+                    lastName  : 'Format',
+                    birthdate : '1990-05-15',
+                    createDate: now(),
+                    modifyDate: now() - |PT2H|
+                }
+            ]" doc:name="Set contact with dates"/>
+
+            <ee:transform doc:name="Format dates">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/json
+                        ---
+                        {
+                            id            : payload.id,
+                            name          : payload.firstName ++ ' ' ++ payload.lastName,
+                            birthdate     : payload.birthdate,
+                            birthdate_fmt : payload.birthdate as Date {format: 'dd/MM/yyyy'},
+                            createDate_iso: payload.createDate as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;},
+                            createDate_us : payload.createDate as String {format: 'MM/dd/yyyy hh:mm a'},
+                            modifyDate_iso: payload.modifyDate as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                        }
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Verify date formats -->
+            <munit-tools:assert-payload-contains doc:name="Verify ISO format present"
+                                                expression="#[payload.createDate_iso]"
+                                                value="T"/>
+            <munit-tools:assert-payload-contains doc:name="Verify US format present"
+                                                expression="#[payload.createDate_us]"
+                                                value="/"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         DWL TEST 6: Conditional transformations
+         ============================================================ -->
+    <munit:test name="test-dwl-conditional-transformation"
+                doc:name="DWL: Conditional field mapping"
+                description="Transformation applies different logic based on contact data">
+
+        <munit:execution>
+            <set-payload value="#[
+                [
+                    {
+                        id       : '001',
+                        firstName: 'Premium',
+                        lastName : 'Customer',
+                        email    : 'premium@test.com',
+                        department: 'Executive',
+                        status   : 'Active'
+                    },
+                    {
+                        id       : '002',
+                        firstName: 'Standard',
+                        lastName : 'Customer',
+                        email    : 'standard@test.com',
+                        department: 'Support',
+                        status   : 'Inactive'
+                    }
+                ]
+            ]" doc:name="Set contacts for conditional mapping"/>
+
+            <ee:transform doc:name="Apply conditional logic">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/json
+                        ---
+                        payload map {
+                            id       : $.id,
+                            name     : $.firstName ++ ' ' ++ $.lastName,
+                            email    : $.email,
+                            priority : if ($.department == 'Executive') 'HIGH' else 'NORMAL',
+                            needsReview: if ($.status == 'Inactive') true else false,
+                            type     : if ($.department != null) 'KNOWN_DEPARTMENT' else 'UNKNOWN'
+                        }
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Verify conditional transformations -->
+            <munit-tools:assert-payload-contains doc:name="Verify priority HIGH"
+                                                expression="#[payload[0].priority]"
+                                                value="HIGH"/>
+            <munit-tools:assert-payload-contains doc:name="Verify review flag"
+                                                expression="#[payload[1].needsReview]"
+                                                value="true"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         DWL TEST 7: String manipulation and filtering
+         ============================================================ -->
+    <munit:test name="test-dwl-string-manipulation"
+                doc:name="DWL: String manipulation operations"
+                description="DataWeave string functions correct data anomalies">
+
+        <munit:execution>
+            <set-payload value="#[
+                {
+                    id       : '003-string-001',
+                    firstName: '  JOHN  ',
+                    lastName : 'doe',
+                    email    : 'JOHN.DOE@EXAMPLE.COM',
+                    phone    : '555-123-4567',
+                    notes    : 'Important Note With MIXED CaSe'
+                }
+            ]" doc:name="Set contact with string issues"/>
+
+            <ee:transform doc:name="Normalize strings">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/json
+                        ---
+                        {
+                            id       : payload.id,
+                            firstName: payload.firstName trim,
+                            lastName : payload.lastName capitalize,
+                            email    : payload.email lower,
+                            phone    : payload.phone substringAfter('-') ++ '-' ++ (payload.phone substringBefore('-')),
+                            nameLength: (sizeOf(payload.firstName ++ payload.lastName)),
+                            hasNumbers: (payload.phone contains ~/[0-9]/)
+                        }
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Verify string operations -->
+            <munit-tools:assert-payload-contains doc:name="Verify trim"
+                                                expression="#[payload.firstName]"
+                                                value="JOHN"/>
+            <munit-tools:assert-payload-contains doc:name="Verify capitalize"
+                                                expression="#[payload.lastName]"
+                                                value="Doe"/>
+            <munit-tools:assert-payload-contains doc:name="Verify lowercase email"
+                                                expression="#[payload.email]"
+                                                value="john.doe"/>
+        </munit:validation>
+
+    </munit:test>
+
+</mule>

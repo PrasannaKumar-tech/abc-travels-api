@@ -1,0 +1,23 @@
+#Scheduler
+scheduler.frequency: "30"
+
+#AMQP Config
+
+amqp.host: "leopard.lmq.cloudamqp.com"
+amqp.port: "5671"
+amqp.vhost: "cplaeyfk"
+amqp.user: "cplaeyfk"
+amqp.pass: "![j0uQ/LpaobCjbgivcGhgiVzc6Lmz3Ls7S/4IDHeX0Ti92Faav+SY9A==]"
+
+#Salesforce config  
+sf.consumerKey: "![IUR9xjI/Si5VBuvaZmgKh6ZtrSCU9QjI9mq3jsWiDdLn3v1qQjF948MHO+U2+aAYK4vKtt5ZfBMuhu8/wGDnxnnPchSVF2tdR1wcx/+VUh4oyCP1aCIMdA==]"
+sf.consumerSecret: "![eKjI4zvBrB2AEZOcmdRuMZTXubwnUH5lc21XaaHyJUSEK2K/BfOeb4SDPYMINDDiPmtfYnrnxqm/Px8vQDjWjHvPhOYIGpBo]"
+sf.securityToken: "![Ebe54+K3BrPA5OAmk9neU9SWB4Wr8zjOGnGeP9p8Bl4=]"
+sf.userName: "cpkumar2001.a93443fb518d@agentforce.com"
+sf.password: "![eCwhxAv5RzhSw0y+nG8pm1Bsc5AjXaJZ]"
+sf.url: "https://login.salesforce.com/services/oauth2/token"
+
+#Email api config
+email:
+  clientId: "743b7ea89eec49bea2186d33a5133fb8"
+  clientSecret: "![wbhqgK/wAwf1WBObKXaBgV1wfqADmi310PYB4wv+dXlqpNvIDhsSRQ==]"

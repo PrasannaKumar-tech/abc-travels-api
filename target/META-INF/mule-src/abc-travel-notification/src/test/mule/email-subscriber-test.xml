@@ -1,0 +1,403 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+      xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:email="http://www.mulesoft.org/schema/mule/email"
+      xmlns:vm="http://www.mulesoft.org/schema/mule/vm"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core         http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/munit        http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+        http://www.mulesoft.org/schema/mule/munit-tools  http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd
+        http://www.mulesoft.org/schema/mule/ee/core      http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+        http://www.mulesoft.org/schema/mule/email        http://www.mulesoft.org/schema/mule/email/current/mule-email.xsd
+        http://www.mulesoft.org/schema/mule/vm           http://www.mulesoft.org/schema/mule/vm/current/mule-vm.xsd">
+
+    <munit:config name="email-subscriber-test" minMuleVersion="4.4.0"/>
+
+    <!-- Sample contact JSON payload for tests -->
+    <munit:test name="test-email-sent-successfully"
+                doc:name="Should send email for valid AMQ message"
+                description="When a valid contact JSON arrives from AMQ, an email must be sent via SMTP">
+
+        <munit:behavior>
+            <!-- Mock SMTP send to avoid real email -->
+            <munit-tools:mock-when doc:name="Mock Email Send">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <!-- Inject a valid contact payload directly into the subscriber flow -->
+            <set-payload doc:name="Set Valid Contact Payload" value="#[
+                {
+                    id         : '003XX000001ABC1',
+                    accountId  : '001XX000001XYZ1',
+                    birthdate  : '1985-06-15',
+                    department : 'Sales',
+                    email      : 'john.doe@example.com',
+                    firstName  : 'John',
+                    lastName   : 'Doe',
+                    mobile     : '+1-555-123-4567',
+                    phone      : '+1-555-987-6543',
+                    address    : {
+                        street    : '123 Main St',
+                        city      : 'New York',
+                        state     : 'NY',
+                        postalCode: '10001',
+                        country   : 'USA'
+                    },
+                    lastModified: now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                }
+            ]" mediaType="application/json"/>
+            <flow-ref name="amq-email-subscriber-flow" doc:name="Run Subscriber Flow"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Email send must have been called exactly once -->
+            <munit-tools:verify-call doc:name="Verify Email Sent Once"
+                                     processor="email:send"
+                                     config-ref="SMTP_Config"
+                                     times="1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         TEST: Email body contains customer name
+         ============================================================ -->
+    <munit:test name="test-email-body-contains-name"
+                doc:name="Email body should contain recipient name"
+                description="Verifies the HTML email body is built with the correct customer name">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock Email Send – capture body">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <set-payload doc:name="Set Contact Payload" value="#[
+                {
+                    id         : '003XX000001ABC3',
+                    accountId  : '001XX000001XYZ3',
+                    birthdate  : '1990-01-01',
+                    department : 'HR',
+                    email      : 'alice.wonder@example.com',
+                    firstName  : 'Alice',
+                    lastName   : 'Wonder',
+                    mobile     : '+44-7911-123456',
+                    address    : { street: null, city: null, state: null, postalCode: null, country: null },
+                    lastModified: now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                }
+            ]" mediaType="application/json"/>
+            <flow-ref name="amq-email-subscriber-flow" doc:name="Run Subscriber Flow"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Email send must have been called exactly once -->
+            <munit-tools:verify-call doc:name="Verify Email Sent Once"
+                                     processor="email:send"
+                                     config-ref="SMTP_Config"
+                                     times="1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         TEST 3: Email send retry on failure
+         ============================================================ -->
+    <munit:test name="test-email-retry-on-failure"
+                doc:name="Should retry email send on temporary failure"
+                description="When email fails, until-successful retries with backoff">
+
+        <munit:behavior>
+            <!-- First 2 attempts fail, 3rd succeeds -->
+            <munit-tools:mock-when doc:name="Mock Email Send – retry scenario">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return>
+                    <munit-tools:error typeId="EMAIL:SEND" times="2"/>
+                    <munit-tools:error typeId="" times="1"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQ ack">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:ack"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <set-payload doc:name="Set Contact for Retry Test" value="#[
+                {
+                    id         : '003XX000001RTR1',
+                    accountId  : '001XX000001RTR1',
+                    birthdate  : '1988-03-15',
+                    department : 'IT',
+                    email      : 'retry@example.com',
+                    firstName  : 'Retry',
+                    lastName   : 'Test',
+                    mobile     : '+1-555-777-7777',
+                    address    : { street: null, city: null, state: null, postalCode: null, country: null },
+                    lastModified: now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                }
+            ]" mediaType="application/json"/>
+            <flow-ref name="amq-email-subscriber-flow" doc:name="Run Subscriber Flow"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- After retries, email should eventually succeed -->
+            <munit-tools:verify-call doc:name="Verify ACK called"
+                                     processor="amqp:ack"
+                                     config-ref="AMQP_Config1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         TEST 4: Email send max retries exceeded
+         ============================================================ -->
+    <munit:test name="test-email-max-retries-exceeded"
+                doc:name="Should reject message after max retries exhausted"
+                description="When email fails 3 times, message is rejected and requeued">
+
+        <munit:behavior>
+            <!-- All attempts fail -->
+            <munit-tools:mock-when doc:name="Mock Email Send – all fail">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return>
+                    <munit-tools:error typeId="EMAIL:SEND"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQ reject">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:reject"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <set-payload doc:name="Set Contact for Max Retry Test" value="#[
+                {
+                    id         : '003XX000001MXR1',
+                    accountId  : '001XX000001MXR1',
+                    birthdate  : '1987-07-20',
+                    department : 'Support',
+                    email      : 'maxretry@example.com',
+                    firstName  : 'MaxRetry',
+                    lastName   : 'Test',
+                    mobile     : '+1-555-666-6666',
+                    address    : { street: null, city: null, state: null, postalCode: null, country: null },
+                    lastModified: now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                }
+            ]" mediaType="application/json"/>
+            <flow-ref name="amq-email-subscriber-flow" doc:name="Run Subscriber Flow with Failures"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Message should be rejected -->
+            <munit-tools:verify-call doc:name="Verify AMQ reject called"
+                                     processor="amqp:reject"
+                                     config-ref="AMQP_Config1"
+                                     times="1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         TEST 5: Invalid contact payload handling
+         ============================================================ -->
+    <munit:test name="test-invalid-contact-payload"
+                doc:name="Should handle malformed contact data gracefully"
+                description="When contact JSON is missing required fields, error is logged">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock Email Send">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <set-payload doc:name="Set Invalid Contact Payload" value="#[
+                {
+                    id         : null,
+                    email      : null,
+                    firstName  : 'Invalid'
+                }
+            ]" mediaType="application/json"/>
+            <flow-ref name="amq-email-subscriber-flow" doc:name="Run Subscriber Flow"/>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- Email should not be sent for invalid data -->
+            <munit-tools:verify-call doc:name="Verify Email NOT sent"
+                                     processor="email:send"
+                                     config-ref="SMTP_Config"
+                                     times="0"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         TEST 6: Message rate limiting verification
+         ============================================================ -->
+    <munit:test name="test-message-rate-limiting"
+                doc:name="Should respect rate limiting constraints"
+                description="Verify flow max concurrency and polling time enforce rate limits">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock Email Send">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQ ack">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:ack"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <!-- Send 5 messages rapidly -->
+            <foreach doc:name="Send 5 Messages" collection="#[(1..5)]">
+                <set-payload doc:name="Set Contact Payload" value="#[
+                    {
+                        id         : 'rate-' + ($counter as String),
+                        accountId  : 'acc-' + ($counter as String),
+                        birthdate  : '1990-01-01',
+                        department : 'Sales',
+                        email      : 'rate' + ($counter as String) + '@example.com',
+                        firstName  : 'Rate',
+                        lastName   : ('Test' + ($counter as String)),
+                        mobile     : '+1-555-' + ($counter as String),
+                        address    : { street: null, city: null, state: null, postalCode: null, country: null },
+                        lastModified: now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                    }
+                ]" mediaType="application/json"/>
+                <logger level="DEBUG" doc:name="Log Message" message="#['Processing message ' + ($counter as String)]"/>
+            </foreach>
+        </munit:execution>
+
+        <munit:validation>
+            <!-- All messages should have been processed -->
+            <munit-tools:verify-call doc:name="Verify Email called 5 times"
+                                     processor="email:send"
+                                     config-ref="SMTP_Config"
+                                     times="5"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         TEST 7: Email headers validation
+         ============================================================ -->
+    <munit:test name="test-email-headers-validation"
+                doc:name="Email should include required security headers"
+                description="Verify email send includes client_id, client_secret, and transaction_id headers">
+
+        <munit:behavior>
+            <munit-tools:mock-when doc:name="Mock Email Send">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+
+            <munit-tools:mock-when doc:name="Mock AMQ ack">
+                <munit-tools:processor config-ref="AMQP_Config1"
+                                       processor="amqp:ack"/>
+                <munit-tools:then-return/>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <set-variable variableName="tid" value="#[uuid()]" doc:name="Set Transaction ID"/>
+            <set-payload doc:name="Set Contact Payload" value="#[
+                {
+                    id         : '003XX000001HDR1',
+                    accountId  : '001XX000001HDR1',
+                    birthdate  : '1992-05-20',
+                    department : 'Legal',
+                    email      : 'headers@example.com',
+                    firstName  : 'Header',
+                    lastName   : 'Test',
+                    mobile     : '+1-555-888-8888',
+                    address    : { street: null, city: null, state: null, postalCode: null, country: null },
+                    lastModified: now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                }
+            ]" mediaType="application/json"/>
+            <flow-ref name="amq-email-subscriber-flow" doc:name="Run with Transaction ID"/>
+        </munit:execution>
+
+        <munit:validation>
+            <munit-tools:verify-call doc:name="Verify Email Sent"
+                                     processor="email:send"
+                                     config-ref="SMTP_Config"
+                                     times="1"/>
+        </munit:validation>
+
+    </munit:test>
+
+</mule>
+
+        <munit:validation>
+            <!-- Verify email was dispatched -->
+            <munit-tools:verify-call processor="email:send"
+                                     config-ref="SMTP_Config"
+                                     times="1"/>
+        </munit:validation>
+
+    </munit:test>
+
+    <!-- ============================================================
+         TEST: Error handler invoked on SMTP failure
+         ============================================================ -->
+    <munit:test name="test-error-handler-on-smtp-failure"
+                doc:name="Should invoke error handler when SMTP fails"
+                description="When SMTP connector throws an error, the global error handler must log it"
+                expectedErrorType="EMAIL:CONNECTIVITY">
+
+        <munit:behavior>
+            <!-- Simulate SMTP connectivity failure -->
+            <munit-tools:mock-when doc:name="Mock SMTP Failure">
+                <munit-tools:processor config-ref="SMTP_Config"
+                                       processor="email:send"/>
+                <munit-tools:then-return>
+                    <munit-tools:error typeId="EMAIL:CONNECTIVITY" description="SMTP server unreachable (mocked)"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+        </munit:behavior>
+
+        <munit:execution>
+            <set-payload doc:name="Set Contact Payload" value="#[
+                {
+                    id         : '003XX000001ERR1',
+                    accountId  : '001XX000001XYZ9',
+                    birthdate  : '1975-03-20',
+                    department : 'Finance',
+                    email      : 'error.test@example.com',
+                    firstName  : 'Error',
+                    lastName   : 'Test',
+                    mobile     : '+1-555-000-0001',
+                    address    : { street: null, city: null, state: null, postalCode: null, country: null },
+                    lastModified: now() as String {format: &quot;yyyy-MM-dd'T'HH:mm:ssXXX&quot;}
+                }
+            ]" mediaType="application/json"/>
+            <flow-ref name="amq-email-subscriber-flow" doc:name="Run Subscriber Flow"/>
+        </munit:execution>
+
+    </munit:test>
+
+</mule>

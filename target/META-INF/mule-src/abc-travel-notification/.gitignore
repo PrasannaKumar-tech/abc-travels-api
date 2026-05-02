@@ -1,0 +1,35 @@
+# Build outputs
+target/
+*.jar
+*.zip
+
+# MuleSoft Studio
+.mule/
+.studio/
+.settings/
+.classpath
+.project
+
+# IntelliJ
+.idea/
+*.iml
+
+# Secrets and keystores - NEVER commit these
+src/main/resources/keystore/
+*.jks
+*.p12
+*.pem
+*.crt
+*.key
+
+# Local property overrides
+local.properties
+*.local.properties
+
+# Logs
+logs/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:file="http://www.mulesoft.org/schema/mule/file"
+xmlns:batch="http://www.mulesoft.org/schema/mule/batch"
+      xmlns:amqp="http://www.mulesoft.org/schema/mule/amqp"
+      xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+      xmlns:vm="http://www.mulesoft.org/schema/mule/vm" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:validation="http://www.mulesoft.org/schema/mule/validation" xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core        http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/salesforce   http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd
+        http://www.mulesoft.org/schema/mule/vm           http://www.mulesoft.org/schema/mule/vm/current/mule-vm.xsd
+        http://www.mulesoft.org/schema/mule/ee/core     http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+        http://www.mulesoft.org/schema/mule/validation  http://www.mulesoft.org/schema/mule/validation/current/mule-validation.xsd
+http://www.mulesoft.org/schema/mule/amqp http://www.mulesoft.org/schema/mule/amqp/current/mule-amqp.xsd
+http://www.mulesoft.org/schema/mule/batch http://www.mulesoft.org/schema/mule/batch/current/mule-batch.xsd
+http://www.mulesoft.org/schema/mule/file http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd">
+
+    <flow name="sf-contact-poll-flow" doc:name="sf-contact-poll-flow">
+
+        <scheduler doc:name="Every 30 Minutes">
+            <scheduling-strategy>
+                <fixed-frequency frequency="${secure::scheduler.frequency}" timeUnit="MINUTES"/>
+            </scheduling-strategy>
+        </scheduler>
+
+        <!-- Log scheduler trigger -->
+        <ee:transform doc:name="Set Query Time Window">
+            <ee:variables>
+                <ee:set-variable variableName="queryFromTime"><![CDATA[
+                    %dw 2.0
+                    output application/java
+                    ---
+                    (now() - |PT30M|) as String {format: "yyyy-MM-dd'T'HH:mm:ssXXX"}
+                    ]]>
+                </ee:set-variable>
+                <ee:set-variable variableName="queryToTime"><![CDATA[
+                    %dw 2.0
+                    output application/java
+                    ---
+                    now() as String {format: "yyyy-MM-dd'T'HH:mm:ssXXX"}
+                    ]]>
+                </ee:set-variable>
+				<ee:set-variable variableName="tid"><![CDATA[%dw 2.0
+output application/java
+---
+uuid()]]></ee:set-variable>
+            
+</ee:variables>
+        </ee:transform>
+		<logger level="INFO" doc:name="Log Poll Start"
+                message='#["---Scheduler Triggered---" ++ vars.tid]'/>
+
+        <!-- Set variables for time window -->
+
+        <!-- Query Salesforce Contact object for updated records -->
+
+        <!-- Convert to Java list for iteration -->
+        <salesforce:query doc:name="Query" doc:id="4a19fafd-1421-4cd5-a803-979fca6f103c" config-ref="Salesforce_Config">
+			<salesforce:salesforce-query ><![CDATA[SELECT Id, AccountId, Birthdate, Department, Email, FirstName, LastName,
+                       MobilePhone, Phone, MailingStreet, MailingCity, MailingState,
+                       MailingPostalCode, MailingCountry, LastModifiedDate, SystemModstamp
+                FROM Contact
+                WHERE (LastModifiedDate >= :fromTime AND LastModifiedDate <= :toTime)
+                AND Email != null]]></salesforce:salesforce-query>
+			<salesforce:parameters ><![CDATA[#[%dw 2.0
+                output application/java
+                ---
+                {
+                    fromTime: vars.queryFromTime,
+                    toTime  : vars.queryToTime
+                }]]]></salesforce:parameters>
+		</salesforce:query>
+		<!-- [STUDIO:"Read"]<file:read doc:name="Read" doc:id="cb3e5a55-1fd5-45d2-82c8-a2960e1c6e8f" path="D:\New folder\SampleSalesforce.xlsx" outputMimeType="application/xlsx"/> [STUDIO] -->
+
+        <!-- Log how many records found -->
+        <ee:transform doc:name="Transform Message" doc:id="ca7dff32-5beb-4b9a-90b5-d28dbc59e1ae" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<set-payload value="#[payload.'Sheet1']" doc:name="Set Payload" doc:id="14613c5e-8ee5-48cf-a829-060a5c757daa" />
+		<logger level="INFO" doc:name="Log Records Found"
+                message='#["---Data fetched from Salesforce--- tid: " ++ vars.tid]'/>
+
+        <!-- Route based on whether records exist -->
+        <choice doc:name="Records Found?">
+            <when expression="#[!isEmpty(payload)]">
+                <flow-ref name="validate-and-publish-flow" doc:name="Process Records"/>
+            </when>
+			<otherwise>
+				<logger level="INFO" doc:name="Logger" doc:id="984fe791-683d-459b-8bc3-b764338b1496" message='#["No Records found tid: " ++ vars.tid]'/>
+
+            </otherwise>
+        
+</choice>
+
+        <error-handler ref="global-error-handler"/>
+    </flow>
+
+    <!-- ============================================================
+         FLOW 2: VALIDATE + BATCH PUBLISH to Anypoint MQ
+         ============================================================ -->
+    <flow name="validate-and-publish-flow" doc:name="validate-and-publish-flow">
+
+        <!-- Iterate over each contact record -->
+
+        <batch:job jobName="abc-travel-notificationBatch_Job" doc:id="89313c73-7d9f-44f5-93be-873d609e287f" >
+			<batch:process-records >
+				<batch:step name="Batch_Step" doc:id="fc9204dc-7a94-49a3-9784-0f0e574ff148" >
+					<ee:transform doc:name="Map Contact to Standard Shape">
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+                        %dw 2.0
+                        output application/json
+                        ---
+                        {
+                            id           : payload.Id,
+                            accountId    : payload.AccountId,
+                            birthdate    : payload.Birthdate,
+                            department   : payload.Department,
+                            email        : payload.Email,
+                            firstName    : payload.FirstName,
+                            lastName     : payload.LastName,
+                            mobile       : payload.MobilePhone,
+                            lastModified : payload.LastModifiedDate
+                        }
+                        ]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+					<validation:is-true doc:name="Is true" doc:id="3d2fcdd0-9368-428e-a9c6-9e65ae275385" expression="#[payload.email != null]" />
+					<amqp:publish doc:name="Publish" doc:id="f8cbb2cb-bfd0-479e-a06a-09a28f9371f5" config-ref="AMQP_Config1" exchangeName="amq.direct">
+						<amqp:routing-keys >
+							<amqp:routing-key value="abe-mulesoft" />
+						</amqp:routing-keys>
+					</amqp:publish>
+					<logger level="INFO" doc:name="Log Published" message='#["---Data were published to the queue--- tid:" ++ vars.tid]' />
+				</batch:step>
+			</batch:process-records>
+			<batch:on-complete>
+				<logger level="INFO" doc:name="Logger" doc:id="1084a4c6-2032-4609-a59e-efb254881ac2" message='#["---Batch completed--- tid: "++ vars.tid]'/>
+			</batch:on-complete>
+		</batch:job>
+		<error-handler ref="global-error-handler"/>
+    </flow>
+
+</mule>
